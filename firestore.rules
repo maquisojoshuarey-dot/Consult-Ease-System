@@ -1,0 +1,91 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── Helpers ───────────────────────────────────────────────
+    // Signed in, email verified, and a @dnsc.edu.ph address. Anything else is denied everywhere.
+    function isDnsc() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.matches('^[^@]+@dnsc[.]edu[.]ph$');
+    }
+    function uid()      { return request.auth.uid; }
+    function profile()  { return get(/databases/$(database)/documents/users/$(uid())).data; }
+    function hasProfile(){ return exists(/databases/$(database)/documents/users/$(uid())); }
+    function active()   { return hasProfile() && profile().active != false; }
+    function isAdmin()  { return isDnsc() && active() && profile().role == 'admin'; }
+    function isFaculty(){ return isDnsc() && active() && profile().role == 'faculty'; }
+    function isStudent(){ return isDnsc() && active() && profile().role == 'student'; }
+
+    function rosterPath() { return /databases/$(database)/documents/roster/$(request.auth.token.email); }
+    // Role a brand-new account is allowed to start with:
+    // 'faculty'/'admin' only if an admin pre-registered that email; otherwise 'student'.
+    function expectedRole() { return exists(rosterPath()) ? get(rosterPath()).data.role : 'student'; }
+
+    // ── Users ─────────────────────────────────────────────────
+    match /users/{userId} {
+      allow get:  if isDnsc() && (userId == uid() || isAdmin() || resource.data.role == 'faculty');
+      allow list: if isDnsc() && (isAdmin() || resource.data.role == 'faculty');
+      allow create: if isDnsc() && userId == uid()
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.role == expectedRole()
+        && request.resource.data.active == true;
+      // Users may edit only harmless profile fields – never role, email or active.
+      allow update: if isDnsc() && (
+        (userId == uid() && active()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','yearSection','department','office','photoURL']))
+        || isAdmin());
+    }
+
+    // ── Roster (faculty/admin pre-approval list, managed by admins) ──
+    match /roster/{email} {
+      allow get: if isDnsc() && (email == request.auth.token.email || isAdmin());
+      allow list, create, update, delete: if isAdmin();
+    }
+
+    // ── Consultation slots ────────────────────────────────────
+    match /slots/{slotId} {
+      allow read: if isDnsc();
+      allow create: if isFaculty()
+        && request.resource.data.facultyId == uid()
+        && request.resource.data.status == 'open';
+      allow update: if (isFaculty() && resource.data.facultyId == uid())
+        || (isStudent() && studentSlotChange());
+      allow delete: if (isFaculty() && resource.data.facultyId == uid()) || isAdmin();
+
+      // Students may only flip a slot open → booked (for themselves) or release their own booking.
+      function studentSlotChange() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','bookedBy','appointmentId'])
+          && (
+            (resource.data.status == 'open' && request.resource.data.status == 'booked' && request.resource.data.bookedBy == uid())
+            || (resource.data.status == 'booked' && resource.data.bookedBy == uid() && request.resource.data.status == 'open')
+          );
+      }
+    }
+
+    // ── Appointments ──────────────────────────────────────────
+    match /appointments/{apptId} {
+      allow read: if isDnsc() && (resource.data.studentId == uid() || resource.data.facultyId == uid() || isAdmin());
+      allow create: if isStudent()
+        && request.resource.data.studentId == uid()
+        && request.resource.data.studentEmail == request.auth.token.email
+        && request.resource.data.status == 'pending';
+      allow update: if isDnsc() && active() && (
+        (resource.data.studentId == uid()
+          && request.resource.data.status == 'cancelled'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt','cancelledBy','cancelNote']))
+        || (resource.data.facultyId == uid()
+          && request.resource.data.status in ['confirmed','declined','cancelled','completed']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt','facultyNote','cancelledBy','cancelNote']))
+      );
+    }
+
+    // ── Notifications ─────────────────────────────────────────
+    match /notifications/{noteId} {
+      allow read, delete: if isDnsc() && resource.data.userId == uid();
+      allow create: if isDnsc() && active() && request.resource.data.fromId == uid();
+      allow update: if isDnsc() && resource.data.userId == uid()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+    }
+  }
+}
