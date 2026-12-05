@@ -6,10 +6,12 @@
 //  the Firestore rules, not from hiding this config.
 // ─────────────────────────────────────────────────────────────
 window.CONSULTEASE_FIREBASE = {
-  apiKey: "PASTE_API_KEY",
-  authDomain: "PASTE_PROJECT_ID.firebaseapp.com",
-  projectId: "PASTE_PROJECT_ID",
-  storageBucket: "PASTE_PROJECT_ID.appspot.com",
-  messagingSenderId: "PASTE_SENDER_ID",
-  appId: "PASTE_APP_ID",
+  apiKey: "AIzaSyAQy8J2I3Owlf0OYWExnagZR4_-1K-Xzzk",
+  authDomain: "consultease-b0ff6.firebaseapp.com",
+  projectId: "consultease-b0ff6",
+  storageBucket: "consultease-b0ff6.firebasestorage.app",
+  messagingSenderId: "950564528976",
+  appId: "1:950564528976:web:266fbd026fa9ff2892c255",
+  measurementId: "G-Z614SJH3N7"
 };
+
